@@ -89,6 +89,8 @@ static UIInterfaceOrientationMask CDVOrientationSupportedInterfaceOrientations(i
 }
 
 @interface CDVViewController (CDVOrientation)
+- (void)cdv_orientation_viewWillTransitionToSize:(CGSize)size
+                       withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator;
 @end
 
 @implementation CDVViewController (CDVOrientation)
@@ -124,6 +126,49 @@ static UIInterfaceOrientationMask CDVOrientationSupportedInterfaceOrientations(i
                     @selector(supportedInterfaceOrientations),
                     (IMP)CDVOrientationSupportedInterfaceOrientations,
                     "Q@:");
+
+    // Notify plugins after UIKit completes an interface-size transition.
+    SEL originalSelector = @selector(viewWillTransitionToSize:withTransitionCoordinator:);
+    SEL swizzledSelector = @selector(cdv_orientation_viewWillTransitionToSize:withTransitionCoordinator:);
+
+    Method originalMethod = class_getInstanceMethod(viewControllerClass, originalSelector);
+    Method swizzledMethod = class_getInstanceMethod(viewControllerClass, swizzledSelector);
+
+    BOOL didAddMethod = class_addMethod(viewControllerClass,
+                                        originalSelector,
+                                        method_getImplementation(swizzledMethod),
+                                        method_getTypeEncoding(swizzledMethod));
+
+    if (didAddMethod) {
+        class_replaceMethod(viewControllerClass,
+                            swizzledSelector,
+                            method_getImplementation(originalMethod),
+                            method_getTypeEncoding(originalMethod));
+    } else {
+        method_exchangeImplementations(originalMethod, swizzledMethod);
+    }
 }
+
+- (void)cdv_orientation_viewWillTransitionToSize:(CGSize)size
+                       withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator
+{
+    // After swizzling, this calls UIKit/Cordova's original implementation.
+    [self cdv_orientation_viewWillTransitionToSize:size
+                         withTransitionCoordinator:coordinator];
+
+    __weak CDVViewController *weakSelf = self;
+    [coordinator animateAlongsideTransition:nil
+                                 completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        CDVViewController *strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"CDVViewControllerDidTransitionToSize"
+                                                            object:strongSelf
+                                                          userInfo:@{@"size": [NSValue valueWithCGSize:size]}];
+    }];
+}
+
 
 @end
